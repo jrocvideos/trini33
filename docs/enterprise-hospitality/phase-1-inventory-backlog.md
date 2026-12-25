@@ -23,7 +23,7 @@
 - [ ] Define waste reason codes and evidence requirements.
 - [ ] Record waste cost snapshots and manager approval thresholds.
 - [ ] Define recipe versions, ingredient quantities, preparation yield and portion yield.
-- [ ] Implement weighted-average cost calculation for the pilot.
+- [x] Phase 1 costing decision: weighted-average cost only. Implement and test weighted-average cost calculation; retain source receipt/cost layers for traceability and possible future FIFO extension.
 - [ ] Add menu selling price, currency and tax treatment metadata.
 - [ ] Calculate food cost, food gross profit and food gross margin.
 - [ ] Add test fixtures with independently calculated expected results.
@@ -33,7 +33,8 @@
 - [ ] Define configurable warning/critical rule schema and inheritance.
 - [ ] Implement deterministic stock, expiry, waste, margin and data-freshness rules.
 - [ ] Add alert lifecycle: open, acknowledged, assigned, snoozed where permitted, resolved.
-- [ ] Add escalation and notification preferences.
+- [ ] Add dashboard alerts plus email and push notification adapters, tenant recipient preferences, delivery status and retry handling.
+- [ ] Define urgent delivery behavior for critical alerts and quiet-hour behavior for non-safety warnings.
 - [ ] Ensure critical safety alerts cannot be downgraded or silently dismissed.
 - [ ] Add audit records for rule changes and alert actions.
 **Exit:** alert test cases produce expected severity and retain complete evidence.
@@ -43,7 +44,8 @@
 - [ ] Outlet dashboard: stock on hand, par, expiry, variance and pending actions.
 - [ ] Mobile-friendly receive/count/waste workflows.
 - [ ] Search, filters, exports and drill-through to source records.
-- [ ] Show currency, calculation method, freshness and metric definitions.
+- [ ] Show currency, weighted-average costing method, freshness and metric definitions.
+- [ ] Surface warning/critical alert counts and notification delivery status.
 **Exit:** pilot users can complete core workflows without spreadsheet workarounds.
 
 ## EPIC 6 — Integrations and AI recommendations
