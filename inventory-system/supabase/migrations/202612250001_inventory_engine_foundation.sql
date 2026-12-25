@@ -230,7 +230,8 @@ create table if not exists public.inventory_balances (
   lot_id uuid,
   quantity_on_hand_base numeric(20,6) not null default 0,
   updated_at timestamptz not null default now(),
-  primary key (storage_location_id, food_item_id, lot_id),
+  id uuid primary key default gen_random_uuid(),
+  unique nulls not distinct (storage_location_id, food_item_id, lot_id),
   foreign key (storage_location_id, organization_id) references public.storage_locations(id, organization_id),
   foreign key (food_item_id, organization_id) references public.food_items(id, organization_id),
   foreign key (lot_id, organization_id) references public.inventory_lots(id, organization_id)
@@ -259,6 +260,35 @@ as $$
   );
 $$;
 
+create or replace function public.inventory_can_access_property(p_property_id uuid)
+returns boolean
+language sql stable security definer
+set search_path = public, pg_temp
+as $
+  select exists (
+    select 1 from public.properties p
+    join public.inventory_memberships m on m.organization_id = p.organization_id
+      and m.user_id = auth.uid()
+      and (m.property_id is null or m.property_id = p.id)
+    where p.id = p_property_id
+  );
+$;
+
+create or replace function public.inventory_can_access_outlet(p_outlet_id uuid)
+returns boolean
+language sql stable security definer
+set search_path = public, pg_temp
+as $
+  select exists (
+    select 1 from public.outlets o
+    join public.inventory_memberships m on m.organization_id = o.organization_id
+      and m.user_id = auth.uid()
+      and (m.property_id is null or m.property_id = o.property_id)
+      and (m.outlet_id is null or m.outlet_id = o.id)
+    where o.id = p_outlet_id
+  );
+$;
+
 create or replace function public.inventory_can_access_org(
   p_organization_id uuid,
   p_allowed_roles text[] default null
@@ -275,8 +305,12 @@ as $$
 $$;
 
 revoke all on function public.inventory_can_access_location(uuid,text[]) from public, anon;
+revoke all on function public.inventory_can_access_property(uuid) from public, anon;
+revoke all on function public.inventory_can_access_outlet(uuid) from public, anon;
 revoke all on function public.inventory_can_access_org(uuid,text[]) from public, anon;
 grant execute on function public.inventory_can_access_location(uuid,text[]) to authenticated;
+grant execute on function public.inventory_can_access_property(uuid) to authenticated;
+grant execute on function public.inventory_can_access_outlet(uuid) to authenticated;
 grant execute on function public.inventory_can_access_org(uuid,text[]) to authenticated;
 
 -- ---------- RLS ----------
@@ -286,6 +320,7 @@ alter table public.properties enable row level security;
 alter table public.outlets enable row level security;
 alter table public.storage_locations enable row level security;
 alter table public.inventory_memberships enable row level security;
+alter table public.units_of_measure enable row level security;
 alter table public.unit_conversions enable row level security;
 alter table public.suppliers enable row level security;
 alter table public.food_items enable row level security;
@@ -299,22 +334,26 @@ create policy org_read on public.organizations for select to authenticated
 create policy brands_read on public.brands for select to authenticated
   using (public.inventory_can_access_org(organization_id));
 create policy properties_read on public.properties for select to authenticated
-  using (public.inventory_can_access_org(organization_id));
+  using (public.inventory_can_access_property(id));
 create policy outlets_read on public.outlets for select to authenticated
-  using (public.inventory_can_access_org(organization_id));
+  using (public.inventory_can_access_outlet(id));
 create policy locations_read on public.storage_locations for select to authenticated
-  using (public.inventory_can_access_org(organization_id));
+  using (public.inventory_can_access_location(id));
 create policy memberships_read_self_or_admin on public.inventory_memberships for select to authenticated
   using (user_id = auth.uid() or public.inventory_can_access_org(organization_id,
     array['organization_owner','organization_admin']::text[]));
 
+create policy units_read on public.units_of_measure for select to authenticated using (active);
 create policy conversions_read on public.unit_conversions for select to authenticated
   using (public.inventory_can_access_org(organization_id));
-create policy conversions_admin_write on public.unit_conversions for all to authenticated
-  using (public.inventory_can_access_org(organization_id,
-    array['organization_owner','organization_admin','property_admin','fb_director']::text[]))
+create policy conversions_admin_insert on public.unit_conversions for insert to authenticated
   with check (public.inventory_can_access_org(organization_id,
-    array['organization_owner','organization_admin','property_admin','fb_director']::text[]));
+    array['organization_owner','organization_admin']::text[]));
+create policy conversions_admin_update on public.unit_conversions for update to authenticated
+  using (public.inventory_can_access_org(organization_id,
+    array['organization_owner','organization_admin']::text[]))
+  with check (public.inventory_can_access_org(organization_id,
+    array['organization_owner','organization_admin']::text[]));
 
 create policy suppliers_read on public.suppliers for select to authenticated
   using (public.inventory_can_access_org(organization_id));
@@ -475,6 +514,8 @@ declare
   v_delta numeric(20,6);
   v_id uuid;
   v_existing public.inventory_movements%rowtype;
+  v_source_lot public.inventory_lots%rowtype;
+  v_destination_lot_id uuid;
   v_roles text[] := array[
     'organization_owner','organization_admin','property_admin','fb_director',
     'outlet_manager','inventory_manager','receiver','kitchen_staff'
@@ -571,6 +612,7 @@ declare
 begin
   if auth.uid() is null then raise exception 'Authentication required'; end if;
   if p_from_location_id = p_to_location_id then raise exception 'Transfer locations must differ'; end if;
+  if length(coalesce(p_idempotency_key,'')) not between 1 and 236 then raise exception 'Transfer idempotency key must be 1 to 236 characters'; end if;
   if p_quantity is null or p_quantity <= 0 then raise exception 'Quantity must be positive'; end if;
   if not public.inventory_can_access_location(p_from_location_id, v_roles)
      or not public.inventory_can_access_location(p_to_location_id, v_roles) then
@@ -586,11 +628,19 @@ begin
     where l.id = p_to_location_id and l.organization_id = v_org and l.active
   ) then raise exception 'Item and both locations must belong to the same organization'; end if;
 
-  if p_lot_id is not null and not exists (
-    select 1 from public.inventory_lots
+  if p_lot_id is not null then
+    select * into v_source_lot from public.inventory_lots
     where id = p_lot_id and organization_id = v_org and food_item_id = p_food_item_id
-      and storage_location_id = p_from_location_id
-  ) then raise exception 'Transfer lot must exist at the source location'; end if;
+      and storage_location_id = p_from_location_id;
+    if not found then raise exception 'Transfer lot must exist at the source location'; end if;
+    insert into public.inventory_lots(
+      organization_id,food_item_id,storage_location_id,supplier_id,supplier_lot_code,
+      received_at,expires_on,status
+    ) values (
+      v_org,p_food_item_id,p_to_location_id,v_source_lot.supplier_id,
+      v_source_lot.supplier_lot_code,v_source_lot.received_at,v_source_lot.expires_on,v_source_lot.status
+    ) returning id into v_destination_lot_id;
+  end if;
 
   v_factor := public.inventory_conversion_factor(v_org, p_input_unit, v_base_unit);
   v_delta := round(p_quantity * v_factor, 6);
@@ -618,7 +668,7 @@ begin
     organization_id,storage_location_id,food_item_id,lot_id,movement_type,
     quantity_delta_base,base_unit,source_system,source_reference,idempotency_key,reason_note,actor_id
   ) values (
-    v_org,p_to_location_id,p_food_item_id,null,'transfer_in',
+    v_org,p_to_location_id,p_food_item_id,v_destination_lot_id,'transfer_in',
     v_delta,v_base_unit,p_source_system,p_from_location_id::text,p_idempotency_key || ':in',p_reason_note,auth.uid()
   ) returning id into v_in_id;
   return v_out_id;
@@ -674,6 +724,8 @@ grant execute on function public.transfer_inventory_stock(uuid,uuid,uuid,numeric
 grant execute on function public.reverse_inventory_movement(uuid,text,text) to authenticated;
 
 -- Authenticated users cannot create organizations or self-assign memberships.
+revoke all on public.units_of_measure from anon, authenticated;
+grant select on public.units_of_measure to authenticated;
 revoke all on public.organizations, public.brands, public.properties, public.outlets,
   public.storage_locations, public.inventory_memberships from anon, authenticated;
 grant select on public.organizations, public.brands, public.properties, public.outlets,
