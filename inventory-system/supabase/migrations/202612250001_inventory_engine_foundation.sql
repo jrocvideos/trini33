@@ -116,6 +116,19 @@ create table if not exists public.unit_conversions (
 create index if not exists unit_conversions_lookup
   on public.unit_conversions(organization_id, from_unit, to_unit, approved, effective_from desc);
 
+create or replace function public.inventory_reject_conversion_mutation()
+returns trigger language plpgsql
+set search_path = public, pg_temp
+as $
+begin
+  raise exception 'Approved conversion history is append-only. Add a new effective-dated conversion.';
+end;
+$;
+drop trigger if exists unit_conversions_append_only on public.unit_conversions;
+create trigger unit_conversions_append_only
+before update or delete on public.unit_conversions
+for each row execute function public.inventory_reject_conversion_mutation();
+
 create table if not exists public.suppliers (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete restrict,
@@ -349,9 +362,7 @@ create policy conversions_read on public.unit_conversions for select to authenti
 create policy conversions_admin_insert on public.unit_conversions for insert to authenticated
   with check (public.inventory_can_access_org(organization_id,
     array['organization_owner','organization_admin']::text[]));
-create policy conversions_admin_update on public.unit_conversions for update to authenticated
-  using (public.inventory_can_access_org(organization_id,
-    array['organization_owner','organization_admin']::text[]))
+create policy conversions_admin_insert on public.unit_conversions for insert to authenticated
   with check (public.inventory_can_access_org(organization_id,
     array['organization_owner','organization_admin']::text[]));
 
@@ -573,7 +584,11 @@ begin
     if v_existing.food_item_id <> p_food_item_id
        or v_existing.storage_location_id <> p_storage_location_id
        or v_existing.movement_type <> p_movement_type
-       or v_existing.quantity_delta_base <> v_delta then
+       or v_existing.quantity_delta_base <> v_delta
+       or v_existing.lot_id is distinct from p_lot_id
+       or v_existing.unit_cost_snapshot is distinct from p_unit_cost_snapshot
+       or v_existing.currency is distinct from upper(p_currency)
+       or v_existing.reason_code is distinct from p_reason_code then
       raise exception 'Idempotency key collision: existing event payload differs';
     end if;
     return v_existing.id;
@@ -640,7 +655,11 @@ begin
   where organization_id = v_org and source_system = p_source_system
     and idempotency_key = p_idempotency_key || ':out';
   if found then
-    if v_existing.food_item_id <> p_food_item_id or v_existing.quantity_delta_base <> -v_delta then
+    if v_existing.food_item_id <> p_food_item_id
+       or v_existing.storage_location_id <> p_from_location_id
+       or v_existing.source_reference <> p_to_location_id::text
+       or v_existing.lot_id is distinct from p_lot_id
+       or v_existing.quantity_delta_base <> -v_delta then
       raise exception 'Transfer idempotency key collision';
     end if;
     return v_existing.id;
@@ -714,7 +733,9 @@ begin
   if v_new_id is null then
     select id into v_new_id from public.inventory_movements
     where organization_id = v_original.organization_id and source_system = 'reversal'
-      and idempotency_key = p_idempotency_key;
+      and idempotency_key = p_idempotency_key
+      and reverses_movement_id = p_movement_id;
+    if v_new_id is null then raise exception 'Reversal idempotency key collision'; end if;
   end if;
   return v_new_id;
 end;
