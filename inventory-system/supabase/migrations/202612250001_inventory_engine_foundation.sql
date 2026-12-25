@@ -362,9 +362,6 @@ create policy conversions_read on public.unit_conversions for select to authenti
 create policy conversions_admin_insert on public.unit_conversions for insert to authenticated
   with check (public.inventory_can_access_org(organization_id,
     array['organization_owner','organization_admin']::text[]));
-create policy conversions_admin_insert on public.unit_conversions for insert to authenticated
-  with check (public.inventory_can_access_org(organization_id,
-    array['organization_owner','organization_admin']::text[]));
 
 create policy suppliers_read on public.suppliers for select to authenticated
   using (public.inventory_can_access_org(organization_id));
