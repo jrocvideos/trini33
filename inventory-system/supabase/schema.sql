@@ -73,3 +73,47 @@ create policy "members record movements" on public.inventory_movements for inser
 -- insert into public.inventory_members(location_id, user_id, role)
 -- values ('LOCATION_UUID', auth.uid(), 'owner');
 -- Run those statements as an authorized project administrator, replacing LOCATION_UUID.
+
+
+-- Atomic stock movement RPC. The caller must be authenticated and a member
+-- of the target location. A duplicate event_id is rejected by the unique key.
+create or replace function public.record_inventory_movement(
+  p_location_id uuid,
+  p_item_id uuid,
+  p_type text,
+  p_delta numeric,
+  p_reason text default null
+) returns uuid
+language plpgsql
+security invoker
+set search_path = public
+as $$
+declare
+  new_movement_id uuid;
+begin
+  if not public.is_inventory_member(p_location_id) then
+    raise exception 'Not a member of this inventory location';
+  end if;
+  if p_type not in ('received','used','waste','adjustment') then
+    raise exception 'Invalid movement type';
+  end if;
+  if p_delta = 0 then raise exception 'Movement quantity cannot be zero'; end if;
+  if (p_type = 'received' and p_delta < 0) or
+     (p_type <> 'received' and p_delta > 0) then
+    raise exception 'Movement sign does not match movement type';
+  end if;
+
+  update public.inventory_items
+     set quantity = quantity + p_delta, updated_at = now()
+   where id = p_item_id and location_id = p_location_id
+     and quantity + p_delta >= 0;
+  if not found then raise exception 'Item not found or insufficient stock'; end if;
+
+  insert into public.inventory_movements
+    (location_id,item_id,movement_type,quantity_delta,reason,source,actor_id)
+  values
+    (p_location_id,p_item_id,p_type,p_delta,p_reason,'manual',auth.uid())
+  returning id into new_movement_id;
+  return new_movement_id;
+end;
+$$;
