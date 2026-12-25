@@ -33,7 +33,7 @@ Select outlet/storage location, supplier and purchase reference; select ingredie
 Consumption may be entered manually, imported from POS/KDS, or calculated from fulfilled menu sales and approved recipe versions. Resolve the event to a menu item and recipe version, calculate ingredient deductions using yield and unit conversions, and create idempotent movements. Do not deduct stock when an order is merely placed. Use an agreed prepared/fulfilled event and deduplicate by source system plus event ID.
 
 ### Record waste
-Capture ingredient or lot, quantity, reason, location, note/evidence and cost snapshot. Reasons include spoilage, expired, prep trim, overproduction, quality rejection, returned plate, damage and unknown. Require manager approval above tenant-configured value/quantity thresholds.
+Capture ingredient or lot, quantity, reason, location, note/evidence and cost snapshot. Track the full waste taxonomy: spoilage, expired, preparation trim, overproduction, quality rejection, returned plates, damage and unknown. Include all food waste events in cost and rate reporting. Require manager approval above tenant-configured value/quantity thresholds. Phase 1 does not add a separate portion-control/yield-loss variance programme.
 
 ### Recipe and menu profitability
 Maintain recipe ingredients, quantities, preparation yield and portion yield. Link menu items to a versioned recipe and selling price. Calculate:
@@ -113,7 +113,7 @@ Never silently overwrite stock. Correct mistakes with reversing/correcting movem
 - audit_events: actor/agent, action, target, before/after references, reason, timestamp and correlation ID.
 
 ## Costing policy
-For the first restaurant pilot, use weighted average cost as the proposed default because it is relatively straightforward to explain and operate. Keep the ledger rich enough to support FIFO if the design partner requires it.
+For Phase 1, weighted average cost is the selected and fixed costing method. Maintain cost layers and immutable receipt prices so a future phase can add FIFO if customer requirements justify it, but do not build a selectable costing-method control into the Phase 1 release.
 
 Preserve purchase currency and source price. Do not mix currencies without explicit timestamped FX conversion. Cost consumption and waste using the configured method and record a cost snapshot. Recalculate affected recipe/menu costs when new receipts or approved price changes arrive. Display cost freshness and missing-data warnings. Never present estimates as realized accounting profit.
 
@@ -122,7 +122,7 @@ Preserve purchase currency and source price. Do not mix currencies without expli
 - Supabase/PostgreSQL: transactional data, RLS, constraints and audit.
 - Server-side domain functions: receiving, consumption, waste, transfers, cost calculations and alert evaluation.
 - Event/outbox worker: reliable publication, retries and idempotent handling.
-- Notification adapters: in-app first; email/SMS/push only after customer configuration and consent.
+- Notification adapters: show alerts in the dashboard and deliver email and push notifications for configured warning/critical rules. Respect tenant notification preferences, recipient scopes, quiet-hour policies for non-safety alerts, consent and delivery status. Critical alerts follow the configured urgent delivery policy.
 - Integration adapters: POS/KDS imports, supplier feeds and approved exports.
 - AI recommendation service: scoped read access to summarize exceptions and draft actions. It does not own ledger writes or approvals.
 
@@ -158,11 +158,11 @@ Kitchen/receiver: fast mobile receive, count, usage and waste entry; ingredient 
 Capture a 4–8 week baseline: food waste cost per cover/occupied room; food cost percentage by menu item/outlet; gross margin by menu item/category; inventory variance as percentage of stock value; stockout incidents; count time; expiry waste; alert acknowledgement time; and completeness of movement source/actor/unit data. Agree targets after baseline. Do not promise savings before measurement.
 
 ## Decisions to validate with design partner
-- Weighted average vs FIFO costing.
+- Confirm weighted-average cost inputs and reconciliation with the customer's finance policy; weighted average remains the Phase 1 method.
 - POS/KDS/PMS source of truth for sales and fulfilled orders.
 - Recipe source of truth and recipe-change ownership.
 - Whether selling prices include or exclude tax for margin reporting.
-- Alert thresholds, escalation recipients and notification rules.
+- Alert thresholds, email/push recipients, delivery preferences and escalation rules.
 - Lot/expiry requirements by ingredient category.
 - Offline count requirements in the pilot.
 - Currency, language, timezone and data residency requirements.
