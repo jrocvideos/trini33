@@ -457,6 +457,9 @@ declare
   v_from_dimension text;
   v_to_dimension text;
 begin
+  if not public.inventory_can_access_org(p_organization_id) then
+    raise exception 'Organization access required for unit conversion';
+  end if;
   if p_from_unit = p_to_unit then return 1; end if;
   select dimension into v_from_dimension from public.units_of_measure where code = p_from_unit and active;
   select dimension into v_to_dimension from public.units_of_measure where code = p_to_unit and active;
@@ -514,8 +517,6 @@ declare
   v_delta numeric(20,6);
   v_id uuid;
   v_existing public.inventory_movements%rowtype;
-  v_source_lot public.inventory_lots%rowtype;
-  v_destination_lot_id uuid;
   v_roles text[] := array[
     'organization_owner','organization_admin','property_admin','fb_director',
     'outlet_manager','inventory_manager','receiver','kitchen_staff'
@@ -605,6 +606,8 @@ declare
   v_out_id uuid;
   v_in_id uuid;
   v_existing public.inventory_movements%rowtype;
+  v_source_lot public.inventory_lots%rowtype;
+  v_destination_lot_id uuid;
   v_roles text[] := array[
     'organization_owner','organization_admin','property_admin','fb_director',
     'outlet_manager','inventory_manager','receiver'
@@ -612,6 +615,7 @@ declare
 begin
   if auth.uid() is null then raise exception 'Authentication required'; end if;
   if p_from_location_id = p_to_location_id then raise exception 'Transfer locations must differ'; end if;
+  if p_source_system is null or length(trim(p_source_system)) = 0 then raise exception 'Source system is required'; end if;
   if length(coalesce(p_idempotency_key,'')) not between 1 and 236 then raise exception 'Transfer idempotency key must be 1 to 236 characters'; end if;
   if p_quantity is null or p_quantity <= 0 then raise exception 'Quantity must be positive'; end if;
   if not public.inventory_can_access_location(p_from_location_id, v_roles)
@@ -628,20 +632,6 @@ begin
     where l.id = p_to_location_id and l.organization_id = v_org and l.active
   ) then raise exception 'Item and both locations must belong to the same organization'; end if;
 
-  if p_lot_id is not null then
-    select * into v_source_lot from public.inventory_lots
-    where id = p_lot_id and organization_id = v_org and food_item_id = p_food_item_id
-      and storage_location_id = p_from_location_id;
-    if not found then raise exception 'Transfer lot must exist at the source location'; end if;
-    insert into public.inventory_lots(
-      organization_id,food_item_id,storage_location_id,supplier_id,supplier_lot_code,
-      received_at,expires_on,status
-    ) values (
-      v_org,p_food_item_id,p_to_location_id,v_source_lot.supplier_id,
-      v_source_lot.supplier_lot_code,v_source_lot.received_at,v_source_lot.expires_on,v_source_lot.status
-    ) returning id into v_destination_lot_id;
-  end if;
-
   v_factor := public.inventory_conversion_factor(v_org, p_input_unit, v_base_unit);
   v_delta := round(p_quantity * v_factor, 6);
   if v_delta <= 0 then raise exception 'Converted quantity rounds to zero'; end if;
@@ -654,6 +644,20 @@ begin
       raise exception 'Transfer idempotency key collision';
     end if;
     return v_existing.id;
+  end if;
+
+  if p_lot_id is not null then
+    select * into v_source_lot from public.inventory_lots
+    where id = p_lot_id and organization_id = v_org and food_item_id = p_food_item_id
+      and storage_location_id = p_from_location_id;
+    if not found then raise exception 'Transfer lot must exist at the source location'; end if;
+    insert into public.inventory_lots(
+      organization_id,food_item_id,storage_location_id,supplier_id,supplier_lot_code,
+      received_at,expires_on,status
+    ) values (
+      v_org,p_food_item_id,p_to_location_id,v_source_lot.supplier_id,
+      v_source_lot.supplier_lot_code,v_source_lot.received_at,v_source_lot.expires_on,v_source_lot.status
+    ) returning id into v_destination_lot_id;
   end if;
 
   insert into public.inventory_movements(
