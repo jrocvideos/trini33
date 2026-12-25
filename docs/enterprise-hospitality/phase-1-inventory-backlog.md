@@ -20,10 +20,10 @@
 **Exit:** balances reconcile to the ledger and duplicate events never double-count stock.
 
 ## EPIC 3 — Waste and food cost
-- [ ] Define waste reason codes and evidence requirements.
+- [ ] Define the full Phase 1 waste taxonomy and evidence requirements: spoilage, expired, preparation trim, overproduction, quality rejection, returned plates, damage and unknown. Include every category in waste cost/rate reporting; portion-control/yield-loss variance is a later enhancement.
 - [ ] Record waste cost snapshots and manager approval thresholds.
 - [ ] Define recipe versions, ingredient quantities, preparation yield and portion yield.
-- [x] Phase 1 costing decision: weighted-average cost only. Implement and test weighted-average cost calculation; retain source receipt/cost layers for traceability and possible future FIFO extension.
+- [ ] Implement and test weighted-average cost calculation, the confirmed Phase 1 method. Retain source receipt/cost layers for traceability and possible future FIFO extension; do not build a costing-method selector in Phase 1.
 - [ ] Add menu selling price, currency and tax treatment metadata.
 - [ ] Calculate food cost, food gross profit and food gross margin.
 - [ ] Add test fixtures with independently calculated expected results.
