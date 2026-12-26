@@ -225,7 +225,7 @@ create table if not exists public.inventory_movements (
   foreign key (lot_id, organization_id) references public.inventory_lots(id, organization_id),
   unique (organization_id, source_system, idempotency_key),
   check ((unit_cost_snapshot is null and currency is null) or
-         (unit_cost_snapshot is not null and currency is not null and currency ~ '^[A-Z]{3},
+         (unit_cost_snapshot is not null and currency is not null and currency ~ '^[A-Z]{3}$'))
   check (
     (movement_type in ('receipt','transfer_in','adjustment_in') and quantity_delta_base > 0)
     or (movement_type in ('consumption','waste','transfer_out','adjustment_out') and quantity_delta_base < 0)
@@ -568,7 +568,7 @@ begin
   v_delta := round(p_quantity * v_factor, 6);
   if v_delta <= 0 then raise exception 'Converted quantity rounds to zero'; end if;
   if p_movement_type in ('consumption','waste','adjustment_out') then v_delta := -v_delta; end if;
-  if p_unit_cost_snapshot is not null and (p_unit_cost_snapshot < 0 or p_currency is null or p_currency !~ '^[A-Z]{3}
+  if p_unit_cost_snapshot is not null and (p_unit_cost_snapshot < 0 or p_currency is null or p_currency !~ '^[A-Z]{3}$') then
     raise exception 'Cost snapshots require a non-negative cost and ISO currency code';
   end if;
 
