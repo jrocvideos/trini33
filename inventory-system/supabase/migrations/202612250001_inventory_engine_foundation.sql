@@ -44,10 +44,11 @@ create table if not exists public.outlets (
   name text not null check (length(trim(name)) between 1 and 180),
   created_at timestamptz not null default now(),
   unique (id, organization_id),
+  unique (id, property_id, organization_id),
   foreign key (property_id, organization_id) references public.properties(id, organization_id)
 );
 
-create table if not exists public.storage_locations (
+create table if not exists public.storage_locations) (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null,
   property_id uuid not null,
@@ -59,10 +60,11 @@ create table if not exists public.storage_locations (
   created_at timestamptz not null default now(),
   unique (id, organization_id),
   foreign key (property_id, organization_id) references public.properties(id, organization_id),
-  foreign key (outlet_id, organization_id) references public.outlets(id, organization_id)
+  foreign key (outlet_id, organization_id) references public.outlets(id, organization_id),
+  foreign key (outlet_id, property_id, organization_id) references public.outlets(id, property_id, organization_id)
 );
 
--- Memberships are provisioned by an organization administrator or trusted
+-- Memberships) are provisioned by an organization administrator or trusted
 -- onboarding process. A user cannot grant themselves a role through RLS.
 create table if not exists public.inventory_memberships (
   id uuid primary key default gen_random_uuid(),
@@ -77,6 +79,7 @@ create table if not exists public.inventory_memberships (
   created_at timestamptz not null default now(),
   foreign key (property_id, organization_id) references public.properties(id, organization_id),
   foreign key (outlet_id, organization_id) references public.outlets(id, organization_id),
+  foreign key (outlet_id, property_id, organization_id) references public.outlets(id, property_id, organization_id),
   check (outlet_id is null or property_id is not null)
 );
 create index if not exists inventory_memberships_user_scope
