@@ -524,6 +524,8 @@ as $$
 declare
   v_org uuid;
   v_base_unit text;
+  v_track_lot boolean;
+  v_track_expiry boolean;
   v_factor numeric;
   v_delta numeric(20,6);
   v_id uuid;
@@ -544,18 +546,23 @@ begin
     raise exception 'Insufficient role or location access';
   end if;
 
-  select l.organization_id, i.base_unit
-    into v_org, v_base_unit
+  select l.organization_id, i.base_unit, i.track_lot, i.track_expiry
+    into v_org, v_base_unit, v_track_lot, v_track_expiry
   from public.storage_locations l
   join public.food_items i on i.id = p_food_item_id and i.organization_id = l.organization_id
   where l.id = p_storage_location_id and l.active and i.active;
   if v_org is null then raise exception 'Active food item/location pair not found in this organization'; end if;
+  if v_track_lot and p_lot_id is null then raise exception 'This ingredient requires lot tracking'; end if;
 
   if p_lot_id is not null and not exists (
     select 1 from public.inventory_lots lot
     where lot.id = p_lot_id and lot.organization_id = v_org
       and lot.food_item_id = p_food_item_id and lot.storage_location_id = p_storage_location_id
   ) then raise exception 'Lot does not belong to this item and storage location'; end if;
+  if v_track_expiry and p_movement_type = 'receipt' and not exists (
+    select 1 from public.inventory_lots lot
+    where lot.id = p_lot_id and lot.organization_id = v_org and lot.expires_on is not null
+  ) then raise exception 'This ingredient requires an expiry date on the receipt lot'; end if;
 
   v_factor := public.inventory_conversion_factor(v_org, p_input_unit, v_base_unit);
   v_delta := round(p_quantity * v_factor, 6);
@@ -588,7 +595,9 @@ begin
        or v_existing.lot_id is distinct from p_lot_id
        or v_existing.unit_cost_snapshot is distinct from p_unit_cost_snapshot
        or v_existing.currency is distinct from upper(p_currency)
-       or v_existing.reason_code is distinct from p_reason_code then
+       or v_existing.reason_code is distinct from p_reason_code
+       or v_existing.reason_note is distinct from p_reason_note
+       or v_existing.source_reference is distinct from p_source_reference then
       raise exception 'Idempotency key collision: existing event payload differs';
     end if;
     return v_existing.id;
@@ -616,6 +625,7 @@ as $$
 declare
   v_org uuid;
   v_base_unit text;
+  v_track_lot boolean;
   v_factor numeric;
   v_delta numeric(20,6);
   v_out_id uuid;
@@ -638,7 +648,7 @@ begin
     raise exception 'Transfer requires permission at both locations';
   end if;
 
-  select l.organization_id, i.base_unit into v_org, v_base_unit
+  select l.organization_id, i.base_unit, i.track_lot into v_org, v_base_unit, v_track_lot
   from public.storage_locations l
   join public.food_items i on i.id = p_food_item_id and i.organization_id = l.organization_id
   where l.id = p_from_location_id and i.active and l.active;
@@ -646,6 +656,7 @@ begin
     select 1 from public.storage_locations l
     where l.id = p_to_location_id and l.organization_id = v_org and l.active
   ) then raise exception 'Item and both locations must belong to the same organization'; end if;
+  if v_track_lot and p_lot_id is null then raise exception 'This ingredient requires lot tracking'; end if;
 
   v_factor := public.inventory_conversion_factor(v_org, p_input_unit, v_base_unit);
   v_delta := round(p_quantity * v_factor, 6);
