@@ -665,6 +665,30 @@ begin
     return v_existing.id;
   end if;
 
+  insert into public.inventory_movements(
+    organization_id,storage_location_id,food_item_id,lot_id,movement_type,
+    quantity_delta_base,base_unit,source_system,source_reference,idempotency_key,reason_note,actor_id
+  ) values (
+    v_org,p_from_location_id,p_food_item_id,p_lot_id,'transfer_out',
+    -v_delta,v_base_unit,p_source_system,p_to_location_id::text,p_idempotency_key || ':out',p_reason_note,auth.uid()
+  )
+  on conflict (organization_id, source_system, idempotency_key) do nothing
+  returning id into v_out_id;
+
+  if v_out_id is null then
+    select * into v_existing from public.inventory_movements
+    where organization_id = v_org and source_system = p_source_system
+      and idempotency_key = p_idempotency_key || ':out';
+    if v_existing.food_item_id <> p_food_item_id
+       or v_existing.storage_location_id <> p_from_location_id
+       or v_existing.source_reference <> p_to_location_id::text
+       or v_existing.lot_id is distinct from p_lot_id
+       or v_existing.quantity_delta_base <> -v_delta then
+      raise exception 'Transfer idempotency key collision';
+    end if;
+    return v_existing.id;
+  end if;
+
   if p_lot_id is not null then
     select * into v_source_lot from public.inventory_lots
     where id = p_lot_id and organization_id = v_org and food_item_id = p_food_item_id
@@ -678,14 +702,6 @@ begin
       v_source_lot.supplier_lot_code,v_source_lot.received_at,v_source_lot.expires_on,v_source_lot.status
     ) returning id into v_destination_lot_id;
   end if;
-
-  insert into public.inventory_movements(
-    organization_id,storage_location_id,food_item_id,lot_id,movement_type,
-    quantity_delta_base,base_unit,source_system,source_reference,idempotency_key,reason_note,actor_id
-  ) values (
-    v_org,p_from_location_id,p_food_item_id,p_lot_id,'transfer_out',
-    -v_delta,v_base_unit,p_source_system,p_to_location_id::text,p_idempotency_key || ':out',p_reason_note,auth.uid()
-  ) returning id into v_out_id;
 
   insert into public.inventory_movements(
     organization_id,storage_location_id,food_item_id,lot_id,movement_type,
