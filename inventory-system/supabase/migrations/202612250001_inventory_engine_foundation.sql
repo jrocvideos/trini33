@@ -530,10 +530,6 @@ declare
   v_delta numeric(20,6);
   v_id uuid;
   v_existing public.inventory_movements%rowtype;
-  v_roles text[] := array[
-    'organization_owner','organization_admin','property_admin','fb_director',
-    'outlet_manager','inventory_manager','receiver','kitchen_staff'
-  ];
 begin
   if auth.uid() is null then raise exception 'Authentication required'; end if;
   if p_quantity is null or p_quantity <= 0 then raise exception 'Quantity must be positive'; end if;
@@ -542,8 +538,18 @@ begin
   if p_movement_type not in ('receipt','consumption','waste','adjustment_in','adjustment_out') then
     raise exception 'Movement type is not permitted through this endpoint';
   end if;
-  if not public.inventory_can_access_location(p_storage_location_id, v_roles) then
-    raise exception 'Insufficient role or location access';
+  if p_movement_type = 'receipt' and not public.inventory_can_access_location(
+    p_storage_location_id, array['organization_owner','organization_admin','property_admin','fb_director','outlet_manager','inventory_manager','receiver']::text[]
+  ) then
+    raise exception 'Receiver or manager permission required for receipts';
+  elsif p_movement_type in ('consumption','waste') and not public.inventory_can_access_location(
+    p_storage_location_id, array['organization_owner','organization_admin','property_admin','fb_director','outlet_manager','inventory_manager','kitchen_staff']::text[]
+  ) then
+    raise exception 'Kitchen or manager permission required for consumption and waste';
+  elsif p_movement_type in ('adjustment_in','adjustment_out') and not public.inventory_can_access_location(
+    p_storage_location_id, array['organization_owner','organization_admin','property_admin','fb_director','outlet_manager','inventory_manager']::text[]
+  ) then
+    raise exception 'Manager permission required for stock adjustments';
   end if;
 
   select l.organization_id, i.base_unit, i.track_lot, i.track_expiry
